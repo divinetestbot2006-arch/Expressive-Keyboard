@@ -701,8 +701,9 @@ class ComposeKeyboardService : InputMethodService(),
         val styles = androidx.autofill.inline.UiVersions.newStylesBuilder().addStyle(style).build()
         val spec = android.widget.inline.InlinePresentationSpec.Builder(
             // не шире места между кнопками меню и микрофона: широкая подсказка там бы не поместилась
+            // (fork: 150dp instead of 200dp so two or more accounts fit side by side)
             android.util.Size((64 * d).toInt(), (34 * d).toInt()),
-            android.util.Size((200 * d).toInt(), (38 * d).toInt())
+            android.util.Size((150 * d).toInt(), (38 * d).toInt())
         ).setStyle(styles).build()
         InlineSuggestionsRequest.Builder(listOf(spec)).setMaxSuggestionCount(6).build()
     }.getOrNull()

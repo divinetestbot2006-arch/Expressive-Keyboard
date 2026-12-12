@@ -305,7 +305,7 @@ internal fun HeaderBar(
                 when (m) {
                     HeaderMode.TOOLS -> ToolbarPill(state, actions, settings, palette)
                     HeaderMode.CANDIDATES -> CandidateStrip(candidates, actions, palette, font)
-                    HeaderMode.INLINE -> inline?.let { InlineSuggestionStrip(it) }
+                    HeaderMode.INLINE -> inline?.let { InlineSuggestionStrip(it, palette) }
                     HeaderMode.OFFER -> offer?.let { ClipOfferStrip(it, actions, palette, font, secret = state.clipOfferSecret) }
                     HeaderMode.CALCULATION -> state.calculation?.let {
                         SuggestionStrip(listOf(SuggestionChipModel.EMPTY, it, SuggestionChipModel.EMPTY), actions, palette, font)
@@ -527,11 +527,18 @@ private fun MorphIndicator(color: Color, modifier: Modifier) {
 
 /** Пароли и логины от службы автозаполнения: система сама рисует чипы, мы их только расставляем. */
 @Composable
-internal fun InlineSuggestionStrip(views: List<android.view.View>) {
-    // подсказки автозаполнения рисует система на отдельной поверхности поверх окна: обрезка Compose на неё
-    // не действует, и при прокрутке они наезжали на кнопки меню и микрофона. Поэтому без прокрутки:
-    // показываем только те, что целиком помещаются, остальные уводим за пределы экрана
+internal fun InlineSuggestionStrip(views: List<android.view.View>, palette: KeyPalette? = null) {
+    // Autofill chips are drawn by the system on a separate surface above the window: Compose clipping
+    // doesn't apply to them, and scrolling made them slide over the menu/mic buttons. So instead of
+    // scrolling we show one "page" of chips that fully fit, and a "next" button flips to the next page.
+    // Chips that aren't on the current page are moved off-screen.
     val gap = with(LocalDensity.current) { 6.dp.roundToPx() }
+    val moreW = with(LocalDensity.current) { 36.dp.roundToPx() }
+    var pageStart by remember(views) { mutableStateOf(0) }
+    // filled in during layout: where the next page starts
+    val nextStart = remember(views) { IntArray(1) }
+    val tint = palette?.onFunc ?: androidx.compose.ui.graphics.Color.White
+    val bg = palette?.func ?: androidx.compose.ui.graphics.Color(0xFF3A3F4B)
     androidx.compose.ui.layout.Layout(
         content = {
             for (v in views) {
@@ -542,23 +549,51 @@ internal fun InlineSuggestionStrip(views: List<android.view.View>) {
                     )
                 }
             }
+            // "next page" button: a normal Compose view, so it is safe to show next to the chips
+            Box(
+                Modifier
+                    .size(32.dp)
+                    .clip(CircleShape)
+                    .background(bg)
+                    .clickable { pageStart = nextStart[0] },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Rounded.ChevronRight, contentDescription = "More accounts", tint = tint)
+            }
         },
         modifier = Modifier.fillMaxWidth().height(40.dp).clipToBounds()
     ) { measurables, constraints ->
         val loose = constraints.copy(minWidth = 0, minHeight = 0)
-        val placeables = measurables.map { it.measure(loose) }
+        val chipMeasurables = measurables.dropLast(1)
+        val placeables = chipMeasurables.map { it.measure(loose) }
+        val more = measurables.last().measure(loose)
+        val n = placeables.size
+        val totalW = placeables.sumOf { it.width } + gap * (n - 1).coerceAtLeast(0)
+        val needPaging = totalW > constraints.maxWidth
+        val avail = if (needPaging) constraints.maxWidth - moreW - gap else constraints.maxWidth
+        val first = if (needPaging && pageStart in 0 until n) pageStart else 0
         layout(constraints.maxWidth, constraints.maxHeight) {
             var x = 0
-            var hidden = false
-            for (p in placeables) {
+            var last = first - 1
+            var full = false
+            for (i in 0 until n) {
+                val p = placeables[i]
                 val y = (constraints.maxHeight - p.height) / 2
-                if (!hidden && x + p.width <= constraints.maxWidth) {
+                // always show at least one chip on a page, even if it's wider than the space
+                if (i >= first && !full && (x + p.width <= avail || x == 0)) {
                     p.place(x, y)
                     x += p.width + gap
+                    last = i
                 } else {
-                    hidden = true
+                    if (i >= first) full = true
                     p.place(OFFSCREEN_PX, y)
                 }
+            }
+            nextStart[0] = if (last + 1 >= n) 0 else last + 1
+            if (needPaging) {
+                more.place(constraints.maxWidth - more.width, (constraints.maxHeight - more.height) / 2)
+            } else {
+                more.place(OFFSCREEN_PX, 0)
             }
         }
     }
